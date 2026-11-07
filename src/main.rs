@@ -1,67 +1,59 @@
-use std::{
-    fs,
-    io::{BufReader,prelude::* },
-    net::{TcpListener, TcpStream},
+use axum::{
+    http::StatusCode,
+    response::{Html, IntoResponse},
+    routing::{get,get_service},
+    Json, Router,
 };
+use std::net::SocketAddr;
+use tower_http::{
+    services::{ServeDir, ServeFile},
+    trace::TraceLayer,
+};
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-
-fn main() {
-    let listener = TcpListener::bind("127.0.0.1:7878").unwrap();
-
-    for stream in listener.incoming() {
-        let stream = stream.unwrap();
-
-        handle_connection(stream);
-    }
-
+fn init_tracing() {
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::EnvFilter::new(
+            std::env::var("RUST_LOG").unwrap_or_else(|_| "info,tower_http=debug".into()),
+        ))
+        .with(tracing_subscriber::fmt::layer())
+        .init();
 }
 
-
-fn handle_connection(mut stream: TcpStream) {
-    // --snip--
-    let buf_reader = BufReader::new(&stream);
-    let request_line = buf_reader.lines().next().unwrap().unwrap();
-
-    let (status_line, filename) = if request_line == "GET / HTTP/1.1" {
-        ("HTTP/1.1 200 OK", "hello.html")
-    } else {
-        ("HTTP/1.1 404 NOT FOUND", "404.html")
-    };
-
-    let contents = fs::read_to_string(filename).unwrap();
-    let length = contents.len();
-
-    let response =
-        format!("{status_line}\r\nContent-Length: {length}\r\n\r\n{contents}");
-
-    stream.write_all(response.as_bytes()).unwrap();
+async fn health() -> Json<serde_json::Value>{
+    Json(serde_json::json!({
+        "status": "ok",
+        "service":"hello",
+        "version":env!("CARGO_PKG_VERSION")
+    }))
 }
 
-// fn handle_connection(mut stream: TcpStream) {
-//     let buf_reader = BufReader::new(&stream);
-//     let request_line = buf_reader.lines().next().unwrap().unwrap();
-//
-//     if request_line == "GET / HTTP/1.1"{
-//         let status_line = "HTTP/1.1 200 OK";
-//         let contents = fs::read_to_string("hello.html").unwrap();
-//         let length = contents.len();
-//
-//         let response = format!(
-//             "{status_line}\r\nContent-Length: {length}\r\n\r\n{contents}"
-//         );
-//
-//         stream.write_all(response.as_bytes()).unwrap();
-//
-//     } else {
-//         let status_line = "HTTP/1.1 404 NOT FOUND";
-//         let contents = fs::read_to_string("404.html").unwrap();
-//         let length = contents.len();
-//
-//         let response = format!(
-//             "{status_line}\r\nContent-Length: {length}\r\n\r\n{contents}"
-//         );
-//
-//         stream.write_all(response.as_bytes()).unwrap();    }
-//
-//
-// }
+async fn not_found() -> impl IntoResponse {
+    let body = tokio::fs::read_to_string("404.html")
+        .await
+        .unwrap_or_else(|_| "<h1>404 Not Found</h1>".to_string());
+    (StatusCode::NOT_FOUND, Html(body))
+}
+
+#[tokio::main]
+async fn main() {
+    dotenvy::dotenv().ok();
+    init_tracing();
+
+    let app = Router::new()
+        .route("/", get_service(ServeFile::new("hello.html")))
+        .route("/api/health", get(health))
+        .nest_service("/static", ServeDir::new("static"))
+        .fallback(not_found)
+        .layer(TraceLayer::new_for_http());
+
+    let port: u16 = std::env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(3000);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+
+    tracing::info!("listening on http://{}", addr);
+    axum::serve(listener, app).await.unwrap();
+}
