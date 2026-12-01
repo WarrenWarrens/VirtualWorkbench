@@ -1,1 +1,2 @@
-# Hello
+# Rust powered Web Server
+
