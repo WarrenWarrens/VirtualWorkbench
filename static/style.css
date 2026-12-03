@@ -1,9 +1,22 @@
-body {
+body
+{
     font-family: system-ui, sans-serif;
     max-width: 40rem;
     margin: 4rem auto;
-    padding: 0 1rem;
     background: #070000;
     color: #e2e8f0;
+    padding: 2rem;
 }
-h1 { color: #00ff29; }
+
+h1
+{
+    color: #00ff29;
+}
+
+canvas
+{
+    background: #1a1a1a;
+    border: 1px solid #333;
+    display: block;
+    margin-top: 1rem;
+}

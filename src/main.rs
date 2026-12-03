@@ -45,27 +45,75 @@ struct TelemetryReading {
 
 use axum::routing::post;
 
-async fn ingest_telemetry(Json(payload): Json<TelemetryReading>) -> StatusCode {
-    tracing::info!(
-        "Received -> raw: {}, voltage: {:.3}V",
-        payload.raw,
-        payload.voltage
-    );
+async fn ingest_telemetry(
+    State(state): State<AppState>,
+    Json(payload): Json<TelemetryReading>,
+) -> StatusCode {
+    tracing::info!("raw: {}, voltage: {:.3}V", payload.raw, payload.voltage);
+
+    let _ = state.tx.send(payload);
+
     StatusCode::OK
 }
+
+use axum::extract::{
+    ws::{Message, WebSocket, WebSocketUpgrade},
+    State,
+};
+use tokio::sync::broadcast;
+
+#[derive(Clone)]
+struct AppState {
+    tx: broadcast::Sender<TelemetryReading>,
+}
+
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    ws.on_upgrade(|socket| handle_socket(socket, state))
+}
+
+async fn handle_socket(mut socket: WebSocket, state: AppState) {
+    let mut rx = state.tx.subscribe();
+
+    loop {
+        match rx.recv().await {
+            Ok(reading) => {
+                if let Ok(json) = serde_json::to_string(&reading) {
+                    if socket.send(Message::Text(json.into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+
+            Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                tracing::warn!("WebSocket client lagged, skipped {} frames", skipped);
+            }
+            Err(broadcast::error::RecvError::Closed) => break,
+        }
+    }
+}
+
 
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
     init_tracing();
 
+    let (tx, _rx) = broadcast::channel::<TelemetryReading>(100);
+    let state = AppState { tx };
+
     let app = Router::new()
         .route("/", get_service(ServeFile::new("hello.html")))
         .route("/api/health", get(health))
         .route("/api/telemetry", post(ingest_telemetry))
+        .route("/ws", get(ws_handler))
         .nest_service("/static", ServeDir::new("static"))
         .fallback(not_found)
-        .layer(TraceLayer::new_for_http());
+        .layer(TraceLayer::new_for_http())
+        .with_state(state);
+    
 
 
     let port: u16 = std::env::var("PORT")

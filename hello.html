@@ -1,12 +1,67 @@
+<!--<!DOCTYPE html>-->
+<!--<html lang="en">-->
+<!--<head>-->
+<!--    <meta charset="utf-8">-->
+<!--    <title>Hello!</title>-->
+<!--    <link rel="stylesheet" href="/static/style.css">-->
+<!--</head>-->
+<!--<body>-->
+<!--<h1>Hello!</h1>-->
+<!--<p>Hi from Rust</p>-->
+<!--</body>-->
+<!--</html>-->
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="utf-8">
-    <title>Hello!</title>
+    <meta charset="UTF-8" />
+    <title>Uno R4 Live Telemetry</title>
     <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<h1>Hello!</h1>
-<p>Hi from Rust</p>
+<h1>Live Voltage: <span id="volts">--</span> V</h1>
+<p>Raw ADC: <span id="raw">--</span> | Status: <span id="status">Connecting...</span></p>
+<canvas id="scope" width="600" height="200"></canvas>
+
+<script>
+    const voltsEl = document.getElementById("volts");
+    const rawEl = document.getElementById("raw");
+    const statusEl = document.getElementById("status");
+    const canvas = document.getElementById("scope");
+    const ctx = canvas.getContext("2d");
+
+    const history = [];
+    const MAX_POINTS = 100;
+
+    const ws = new WebSocket(`ws://${window.location.host}/ws`);
+
+    ws.onopen = () => (statusEl.textContent = "Connected");
+    ws.onclose = () => (statusEl.textContent = "Disconnected");
+
+    ws.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        voltsEl.textContent = data.voltage.toFixed(3);
+        rawEl.textContent = data.raw;
+
+        history.push(data.voltage);
+        if (history.length > MAX_POINTS) history.shift();
+        drawGraph();
+    };
+
+    function drawGraph() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = "#00ff88";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+
+        history.forEach((v, i) => {
+            const x = (i / (MAX_POINTS - 1)) * canvas.width;
+            const y = canvas.height - (v / 5.0) * canvas.height;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+    }
+</script>
 </body>
 </html>
