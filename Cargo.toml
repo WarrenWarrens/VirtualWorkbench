@@ -1,5 +1,5 @@
 [package]
-name = "Hello"
+name = "virtualworkbench"
 version = "0.1.0"
 edition = "2024"
 
@@ -12,3 +12,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dotenvy = "0.15"
 serde_json="1"
 serde = { version = "1", features = ["derive"] }
+config = "0.15.27"
+http-body-util = "0.1.5"
+tower = "0.5.3"
