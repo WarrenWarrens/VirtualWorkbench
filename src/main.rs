@@ -1,11 +1,15 @@
-use virtualworkbench::{config, routes, state::AppState};
+use virtualworkbench::{config, db, routes, state::AppState};
 
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
     config::init_tracing();
 
-    let state = AppState::new();
+    let db = db::connect(&config::database_url())
+        .await
+        .expect("failed to open database");
+
+    let state = AppState::new(db);
     let app = routes::build(state);
 
     let addr = config::bind_addr();

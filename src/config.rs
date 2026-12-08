@@ -9,6 +9,10 @@ pub fn init_tracing() {
         .init();
 }
 
+pub fn database_url() -> String {
+    std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://telemetry.db".into())
+}
+
 pub fn bind_addr() -> SocketAddr {
     let port: u16 = std::env::var("PORT")
         .ok()
