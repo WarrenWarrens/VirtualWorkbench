@@ -7,7 +7,7 @@ async fn main() {
 
     let db = db::connect(&config::database_url())
         .await
-        .expect("failed to open database");
+        .expect("failed to open database ");
 
     let state = AppState::new(db);
     let app = routes::build(state);
