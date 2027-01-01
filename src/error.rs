@@ -4,7 +4,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-
 //Every kind of error a handler can return.
 //Only database errors for now, others can be added here.
 #[derive(Debug)]

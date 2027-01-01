@@ -62,9 +62,9 @@ async fn init_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             unit        TEXT    NOT NULL
         )",
     )
-        //Runs the SQL, used when no rows are needed back.
-        .execute(pool)
-        .await?;
+    //Runs the SQL, used when no rows are needed back.
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -103,7 +103,7 @@ pub async fn all_measurements(pool: &SqlitePool) -> Result<Vec<StoredMeasurement
     sqlx::query_as::<_, StoredMeasurement>(
         "SELECT id, recorded_at, device, sensor, value, unit FROM measurements ORDER BY id",
     )
-        //Loads all the rows into memory as a Vec (list).
-        .fetch_all(pool)
-        .await
+    //Loads all the rows into memory as a Vec (list).
+    .fetch_all(pool)
+    .await
 }

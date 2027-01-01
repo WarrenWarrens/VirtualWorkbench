@@ -5,10 +5,10 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 //BodyExt: adds .collect(), for reading a whole response body.
-use http_body_util::BodyExt; 
+use http_body_util::BodyExt;
 use virtualworkbench::{db, routes, state::AppState};
 //ServiceExt: adds .oneshot(), for sending one request to the app.
-use tower::ServiceExt; 
+use tower::ServiceExt;
 
 //Builds a fresh app with its own empty in-memory database.
 //Each test calls this, so they can't affect each other.
@@ -101,7 +101,11 @@ async fn invalid_message_is_rejected_and_not_stored() {
     ] {
         //oneshot uses up the app, so clone it when sending more than one request.
         let response = app.clone().oneshot(post_message(json)).await.unwrap();
-        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{json}");
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{json}"
+        );
     }
 
     assert!(db::all_measurements(&state.db).await.unwrap().is_empty());
@@ -133,9 +137,16 @@ async fn every_sensor_in_a_message_is_saved() {
         .collect();
     assert_eq!(
         saved,
-        [("pot", 3.3, "V"), ("temperature", -4.5, "°C"), ("button", 1.0, "")]
+        [
+            ("pot", 3.3, "V"),
+            ("temperature", -4.5, "°C"),
+            ("button", 1.0, "")
+        ]
     );
-    assert!(rows.iter().all(|r| r.device == "uno-r4" && !r.recorded_at.is_empty()));
+    assert!(
+        rows.iter()
+            .all(|r| r.device == "uno-r4" && !r.recorded_at.is_empty())
+    );
 }
 
 //The export should have the right headers, column names and rows.
@@ -175,6 +186,12 @@ async fn export_csv_returns_header_and_rows() {
     assert_eq!(lines[0], "id,recorded_at,device,sensor,value,unit");
     //Column names + 2 measurements.
     assert_eq!(lines.len(), 3);
-    assert!(lines[1].starts_with("1,") && lines[1].ends_with(",uno-r4,pot,3.1,V"), "{csv}");
-    assert!(lines[2].starts_with("2,") && lines[2].ends_with(r#",uno-r4,"room ""A"", door",0,"#), "{csv}");
+    assert!(
+        lines[1].starts_with("1,") && lines[1].ends_with(",uno-r4,pot,3.1,V"),
+        "{csv}"
+    );
+    assert!(
+        lines[2].starts_with("2,") && lines[2].ends_with(r#",uno-r4,"room ""A"", door",0,"#),
+        "{csv}"
+    );
 }
