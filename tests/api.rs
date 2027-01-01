@@ -21,7 +21,7 @@ async fn test_app() -> (axum::Router, AppState) {
 }
 
 //Builds a fake Arduino request, holding the given JSON.
-fn post_reading(json: &'static str) -> Request<Body> {
+fn post_message(json: &'static str) -> Request<Body> {
     Request::post("/api/telemetry")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(json))
@@ -63,74 +63,79 @@ async fn unknown_route_returns_404() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
-//A reading that gets posted should reach anyone listening on the channel.
+//A message that gets posted should reach anyone listening on the channel.
 #[tokio::test]
-async fn posted_reading_is_broadcast_to_subscribers() {
+async fn posted_message_is_broadcast_to_subscribers() {
     let (app, state) = test_app().await;
-    //Has to subscribe before posting, or the reading would be missed.
+    //Has to subscribe before posting, or the message would be missed.
     let mut rx = state.tx.subscribe();
 
     let response = app
-        .oneshot(post_reading(r#"{"raw": 512, "voltage": 2.5}"#))
+        .oneshot(post_message(
+            r#"{"device": "uno-r4", "readings": [{"sensor": "pot", "value": 2.5, "unit": "V"}]}"#,
+        ))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    let reading = rx.recv().await.unwrap();
-    assert_eq!(reading.raw, 512);
-    //Decimals aren't always exact, so check they're close enough instead of equal.
-    assert!((reading.voltage - 2.5).abs() < f32::EPSILON);
+    let message = rx.recv().await.unwrap();
+    assert_eq!(message.device, "uno-r4");
+    assert_eq!(message.readings.len(), 1);
+    assert_eq!(message.readings[0].sensor, "pot");
+    assert_eq!(message.readings[0].value, 2.5);
+    assert_eq!(message.readings[0].unit, "V");
 }
 
-//JSON with no voltage should be rejected (422) and not saved.
+//Bad messages should be rejected (422), with nothing saved.
 #[tokio::test]
-async fn invalid_reading_is_rejected_and_not_stored() {
+async fn invalid_message_is_rejected_and_not_stored() {
     let (app, state) = test_app().await;
 
-    let response = app.oneshot(post_reading(r#"{"raw": 512}"#)).await.unwrap();
-    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    for json in [
+        //The old format, from before there were sensor names.
+        r#"{"raw": 512, "voltage": 2.5}"#,
+        //The second reading has no value, so the good first one isn't saved either.
+        r#"{"device": "uno-r4", "readings": [{"sensor": "a", "value": 1}, {"sensor": "b"}]}"#,
+        //The value is text and not a number.
+        r#"{"device": "uno-r4", "readings": [{"sensor": "a", "value": "high"}]}"#,
+    ] {
+        //oneshot uses up the app, so clone it when sending more than one request.
+        let response = app.clone().oneshot(post_message(json)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{json}");
+    }
 
-    assert!(db::all_readings(&state.db).await.unwrap().is_empty());
+    assert!(db::all_measurements(&state.db).await.unwrap().is_empty());
 }
 
-//A reading that gets posted should be saved, with a time added.
+//One message with several sensors should save one row for each of them.
 #[tokio::test]
-async fn posted_reading_is_saved_to_database() {
+async fn every_sensor_in_a_message_is_saved() {
     let (app, state) = test_app().await;
 
+    //The button has no unit, to check that it's optional.
     let response = app
-        .oneshot(post_reading(r#"{"raw": 1023, "voltage": 3.3}"#))
+        .oneshot(post_message(
+            r#"{"device": "uno-r4", "readings": [
+                {"sensor": "pot", "value": 3.3, "unit": "V"},
+                {"sensor": "temperature", "value": -4.5, "unit": "°C"},
+                {"sensor": "button", "value": 1}
+            ]}"#,
+        ))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    let rows = db::all_readings(&state.db).await.unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].raw, 1023);
-    assert!((rows[0].voltage - 3.3).abs() < 0.001);
-    assert!(!rows[0].recorded_at.is_empty());
-}
-
-//3.1 should come out as 3.1, not 3.0999999046...
-//Checks the f32 to f64 conversion in db.rs.
-#[tokio::test]
-async fn voltage_keeps_its_decimal_value_in_csv() {
-    let (app, _) = test_app().await;
-
-    //oneshot uses up the app, so clone it when sending more than one request.
-    app.clone()
-        .oneshot(post_reading(r#"{"raw": 700, "voltage": 3.1}"#))
-        .await
-        .unwrap();
-
-    let response = app
-        .oneshot(Request::get("/api/export.csv").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    let csv = body_string(response).await;
-    //nth(1) is the second line, the first is the column names.
-    //{csv} prints the whole file if the test fails.
-    assert!(csv.lines().nth(1).unwrap().ends_with(",700,3.1"), "{csv}");
+    let rows = db::all_measurements(&state.db).await.unwrap();
+    //Turns the rows into tuples, so they can all be compared at once.
+    let saved: Vec<(&str, f64, &str)> = rows
+        .iter()
+        .map(|r| (r.sensor.as_str(), r.value, r.unit.as_str()))
+        .collect();
+    assert_eq!(
+        saved,
+        [("pot", 3.3, "V"), ("temperature", -4.5, "°C"), ("button", 1.0, "")]
+    );
+    assert!(rows.iter().all(|r| r.device == "uno-r4" && !r.recorded_at.is_empty()));
 }
 
 //The export should have the right headers, column names and rows.
@@ -138,12 +143,13 @@ async fn voltage_keeps_its_decimal_value_in_csv() {
 async fn export_csv_returns_header_and_rows() {
     let (app, _) = test_app().await;
 
-    //Post two readings to have something to export.
+    //Post two messages to have something to export.
+    //The second has a comma and quotes in its name, which need to be made safe.
     for json in [
-        r#"{"raw": 100, "voltage": 0.5}"#,
-        r#"{"raw": 200, "voltage": 1.25}"#,
+        r#"{"device": "uno-r4", "readings": [{"sensor": "pot", "value": 3.1, "unit": "V"}]}"#,
+        r#"{"device": "uno-r4", "readings": [{"sensor": "room \"A\", door", "value": 0}]}"#,
     ] {
-        let r = app.clone().oneshot(post_reading(json)).await.unwrap();
+        let r = app.clone().oneshot(post_message(json)).await.unwrap();
         assert_eq!(r.status(), StatusCode::OK);
     }
 
@@ -166,9 +172,9 @@ async fn export_csv_returns_header_and_rows() {
 
     let csv = body_string(response).await;
     let lines: Vec<&str> = csv.lines().collect();
-    assert_eq!(lines[0], "id,recorded_at,raw,voltage");
-    //Column names + 2 readings.
+    assert_eq!(lines[0], "id,recorded_at,device,sensor,value,unit");
+    //Column names + 2 measurements.
     assert_eq!(lines.len(), 3);
-    assert!(lines[1].starts_with("1,") && lines[1].ends_with(",100,0.5"));
-    assert!(lines[2].starts_with("2,") && lines[2].ends_with(",200,1.25"));
+    assert!(lines[1].starts_with("1,") && lines[1].ends_with(",uno-r4,pot,3.1,V"), "{csv}");
+    assert!(lines[2].starts_with("2,") && lines[2].ends_with(r#",uno-r4,"room ""A"", door",0,"#), "{csv}");
 }

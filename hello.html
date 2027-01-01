@@ -2,50 +2,111 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8" />
-    <title>Uno R4 Live Telemetry</title>
+    <title>Virtual Workbench</title>
     <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<h1>Live Voltage: <span id="volts">--</span> V</h1>
-<p>Raw ADC: <span id="raw">--</span> | Status: <span id="status">Connecting...</span></p>
-<canvas id="scope" width="600" height="200"></canvas>
+<h1>Virtual Workbench</h1>
+<p>Status: <span id="status">Connecting...</span></p>
+
+<!--Empty at first, a graph is added here for each sensor.-->
+<div id="sensors"><p id="waiting">Waiting for the first reading...</p></div>
 
 <script>
-    const voltsEl = document.getElementById("volts");
-    const rawEl = document.getElementById("raw");
     const statusEl = document.getElementById("status");
-    const canvas = document.getElementById("scope");
-    const ctx = canvas.getContext("2d");
+    const sensorsEl = document.getElementById("sensors");
 
-    const history = [];
+    //How many readings each graph shows, the oldest ones drop off.
     const MAX_POINTS = 100;
 
+    //Every sensor seen so far, found by its name.
+    const sensors = new Map();
+
+    //The live connection to the server, see ws.rs.
     const ws = new WebSocket(`ws://${window.location.host}/ws`);
 
     ws.onopen = () => (statusEl.textContent = "Connected");
     ws.onclose = () => (statusEl.textContent = "Disconnected");
 
+    //Runs for each message, which has the same shape as TelemetryMessage in models.rs.
     ws.onmessage = (event) => {
-        const data = JSON.parse(event.data);
-        voltsEl.textContent = data.voltage.toFixed(3);
-        rawEl.textContent = data.raw;
+        const message = JSON.parse(event.data);
 
-        history.push(data.voltage);
-        if (history.length > MAX_POINTS) history.shift();
-        drawGraph();
+        for (const reading of message.readings) {
+            //Includes the device, so two boards can both have a "temperature".
+            const name = `${message.device} / ${reading.sensor}`;
+
+            //First time seeing this sensor, so make its graph.
+            if (!sensors.has(name)) sensors.set(name, addSensor(name));
+
+            const sensor = sensors.get(name);
+            sensor.valueEl.textContent = `${formatValue(reading.value)} ${reading.unit}`;
+            sensor.history.push(reading.value);
+            if (sensor.history.length > MAX_POINTS) sensor.history.shift();
+            drawGraph(sensor);
+        }
     };
 
-    function drawGraph() {
+    //Adds a title, value and graph to the page for one sensor.
+    //Returns the parts that change when a new reading comes in.
+    function addSensor(name) {
+        //Removes the "Waiting" text, ?. does nothing if it's already gone.
+        document.getElementById("waiting")?.remove();
+
+        const section = document.createElement("section");
+        const title = document.createElement("h2");
+        const valueEl = document.createElement("p");
+        const canvas = document.createElement("canvas");
+
+        //textContent shows the name as plain text, so it can't add HTML to the page.
+        title.textContent = name;
+        valueEl.className = "value";
+        canvas.width = 600;
+        canvas.height = 200;
+
+        section.append(title, valueEl, canvas);
+        sensorsEl.append(section);
+
+        return { valueEl, canvas, history: [] };
+    }
+
+    //Up to 3 decimal places, with no extra zeros (1 and not 1.000).
+    function formatValue(value) {
+        return value.toLocaleString("en", { maximumFractionDigits: 3 });
+    }
+
+    function drawGraph({ canvas, history }) {
+        const ctx = canvas.getContext("2d");
+
+        //The scale comes from the readings on screen, so it fits any sensor.
+        const min = Math.min(...history);
+        const max = Math.max(...history);
+        //If every value is the same the range is 0, use 1 to avoid dividing by it.
+        const range = max - min || 1;
+        const middle = (min + max) / 2;
+
+        //Space above and below the line, for the labels.
+        const PADDING = 30;
+        const plotHeight = canvas.height - PADDING * 2;
+        //Value to height on the canvas. Canvas counts down from the top, so it's flipped.
+        const toY = (v) => canvas.height / 2 - ((v - middle) / range) * plotHeight;
+
         ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        //Highest and lowest values on screen.
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "14px system-ui, sans-serif";
+        ctx.fillText(`max ${formatValue(max)}`, 8, 18);
+        ctx.fillText(`min ${formatValue(min)}`, 8, canvas.height - 8);
+
+        //The line itself.
         ctx.strokeStyle = "#00ff88";
         ctx.lineWidth = 2;
         ctx.beginPath();
-
         history.forEach((v, i) => {
             const x = (i / (MAX_POINTS - 1)) * canvas.width;
-            const y = canvas.height - (v / 5.0) * canvas.height;
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
+            if (i === 0) ctx.moveTo(x, toY(v));
+            else ctx.lineTo(x, toY(v));
         });
         ctx.stroke();
     }

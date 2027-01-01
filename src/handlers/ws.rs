@@ -19,26 +19,26 @@ pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> 
 //Runs for as long as the browser is connected, one per browser.
 async fn handle_socket(mut socket: WebSocket, state: AppState) {
     //This browser's own receiver (rx = receive).
-    //Only gets readings sent after this point, not old ones.
+    //Only gets messages sent after this point, not old ones.
     let mut rx = state.tx.subscribe();
 
     //Keeps going until a break, which ends the function and closes the connection.
     loop {
         //Waits on both at once, and runs whichever is ready first.
         tokio::select! {
-            //1: A new reading from the channel.
+            //1: A new message from the channel.
             msg = rx.recv() => match msg {
-                Ok(reading) => {
-                    //Struct to JSON text, skips this reading if that fails.
-                    let Ok(json) = serde_json::to_string(&reading) else { continue };
+                Ok(message) => {
+                    //Struct to JSON text, skips this message if that fails.
+                    let Ok(json) = serde_json::to_string(&message) else { continue };
                     //Sending fails if the browser has gone, so stop.
                     if socket.send(Message::Text(json.into())).await.is_err() {
                         break;
                     }
                 }
-                //This browser was too slow and missed n readings, log it and carry on.
+                //This browser was too slow and missed n messages, log it and carry on.
                 Err(RecvError::Lagged(n)) => tracing::warn!("client lagged, skipped {n} frames"),
-                //The channel is gone, no more readings will come.
+                //The channel is gone, no more messages will come.
                 Err(RecvError::Closed) => break,
             },
             //2: Something from the browser.
