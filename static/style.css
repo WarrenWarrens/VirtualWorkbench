@@ -41,3 +41,20 @@ h2
     margin: 0;
     font-size: 2rem;
 }
+
+.button
+{
+    display: inline-block;
+    padding: 0.5rem 1rem;
+    border: 1px solid #00ff29;
+    border-radius: 0.25rem;
+    color: #00ff29;
+    text-decoration: none;
+}
+
+.button:hover,
+.button:focus-visible
+{
+    background: #00ff29;
+    color: #070000;
+}

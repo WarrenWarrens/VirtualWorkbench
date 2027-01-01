@@ -8,6 +8,8 @@
 <body>
 <h1>Virtual Workbench</h1>
 <p>Status: <span id="status">Connecting...</span></p>
+<!--Downloads every saved reading, see export.rs.-->
+<a class="button" href="/api/export.csv" download="readings.csv">Download CSV</a>
 
 <!--Empty at first, a graph is added here for each sensor.-->
 <div id="sensors"><p id="waiting">Waiting for the first reading...</p></div>
